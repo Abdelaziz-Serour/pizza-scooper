@@ -29,7 +29,7 @@ Kafka Topics:
 From repo root:
 
 ```bash
-docker compose -f docker-compose.kafka.yml up -d
+docker compose -f docker-compose.yml up -d
 docker ps
 ```
 
