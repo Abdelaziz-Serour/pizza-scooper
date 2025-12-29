@@ -1,0 +1,74 @@
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1
+    container_name: pizza-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    container_name: pizza-kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "19092:9092"
+
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: "zookeeper:2181"
+      # internal for docker services + external for your host
+      KAFKA_LISTENERS: "PLAINTEXT://0.0.0.0:29092,PLAINTEXT_HOST://0.0.0.0:9092"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:19092"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+  streaming_service:
+    build: ./services/streaming_service
+    container_name: pizza-streaming
+    depends_on:
+      - kafka
+    environment:
+      KAFKA_BOOTSTRAP: "kafka:29092"
+      VIOLATIONS_TOPIC: "violations"
+    volumes:
+      - ./shared:/app/shared
+    ports:
+      - "8000:8000"
+
+  detection_service:
+    build: ./services/detection_service
+    container_name: pizza-detection
+    depends_on:
+      - kafka
+    environment:
+      KAFKA_BOOTSTRAP: "kafka:29092"
+      FRAMES_TOPIC: "frames.raw"
+      VIOLATIONS_TOPIC: "violations"
+      MODEL_PATH: "/app/models/best.pt"
+      ROIS_PATH: "/app/config/rois/cam_1_rois.json"
+      ANNOTATED_DIR: "/app/shared/annotated"
+    volumes:
+      - ./shared:/app/shared
+      - ./config:/app/config
+      - ./models:/app/models
+
+  frame_reader:
+    build: ./services/frame_reader
+    container_name: pizza-frame-reader
+    depends_on:
+      - kafka
+    environment:
+      KAFKA_BOOTSTRAP: "kafka:29092"
+      FRAMES_TOPIC: "frames.raw"
+      VIDEO_ID: "Sah_w_b3dha_ghalt"
+      VIDEO_PATH: "/app/data/videos/Sah_w_b3dha_ghalt.mp4"
+      FRAMES_ROOT: "/app/shared/frames"
+    volumes:
+      - ./shared:/app/shared
+      - ./data:/app/data
+    # optional: run only when you want to replay video
+    # restart: "no"

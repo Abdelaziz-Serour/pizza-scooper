@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Pizza Scooper Monitor</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #111;
+      color: #eee;
+      margin: 0;
+      padding: 20px;
+    }
+    h1 {
+      margin-top: 0;
+      color: #ffd54f;
+    }
+    .container {
+      display: flex;
+      gap: 20px;
+    }
+    .left-panel, .right-panel {
+      padding: 15px;
+      border-radius: 8px;
+      background: #1e1e1e;
+    }
+    .left-panel {
+      flex: 1;
+      max-width: 320px;
+    }
+    .right-panel {
+      flex: 2;
+    }
+    label {
+      display: block;
+      margin-bottom: 6px;
+      font-weight: bold;
+    }
+    select {
+      width: 100%;
+      padding: 6px;
+      border-radius: 4px;
+      border: 1px solid #444;
+      background: #222;
+      color: #eee;
+    }
+    .metric {
+      margin-top: 15px;
+      font-size: 16px;
+    }
+    .metric span.value {
+      font-weight: bold;
+      color: #4caf50;
+      margin-left: 4px;
+    }
+    .metric span.value.red {
+      color: #ff5252;
+    }
+    .last-violation {
+      margin-top: 15px;
+      font-size: 14px;
+    }
+    .image-wrapper {
+      margin-top: 10px;
+      background: #000;
+      padding: 10px;
+      border-radius: 8px;
+      text-align: center;
+    }
+    .image-wrapper img {
+      max-width: 100%;
+      max-height: 480px;
+    }
+    .status {
+      margin-top: 10px;
+      font-size: 12px;
+      color: #aaa;
+    }
+    button {
+      margin-top: 10px;
+      padding: 6px 12px;
+      border-radius: 4px;
+      border: none;
+      cursor: pointer;
+      background: #4caf50;
+      color: #fff;
+    }
+    button:hover {
+      background: #43a047;
+    }
+
+    /* Gallery */
+    .gallery-title {
+      margin-top: 18px;
+      margin-bottom: 8px;
+      font-size: 16px;
+      color: #ffd54f;
+    }
+    #violationsList {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .thumb {
+      width: 150px;
+      border: 2px solid #444;
+      border-radius: 8px;
+      overflow: hidden;
+      cursor: pointer;
+      background: #000;
+      position: relative;
+    }
+    .thumb img {
+      width: 100%;
+      display: block;
+    }
+    .thumb .meta {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: rgba(0,0,0,0.65);
+      font-size: 12px;
+      padding: 4px 6px;
+      text-align: left;
+      color: #eee;
+    }
+    .thumb.selected {
+      border-color: #4caf50;
+    }
+  </style>
+</head>
+<body>
+  <h1>Pizza Scooper Violation Monitor</h1>
+
+  <div class="container">
+    <div class="left-panel">
+      <label for="videoSelect">Select Video</label>
+      <select id="videoSelect">
+        <option value="">Loading...</option>
+      </select>
+
+      <div class="metric">
+        Total Violations:
+        <span id="violationsCount" class="value red">0</span>
+      </div>
+
+      <div class="last-violation">
+        <div>Selected Frame ID: <span id="lastFrameId" class="value">-</span></div>
+        <div>Selected Time (s): <span id="lastTimestamp" class="value">-</span></div>
+      </div>
+
+      <button id="refreshNowBtn">Refresh Now</button>
+
+      <div class="status" id="statusText">
+        Status: waiting for data...
+      </div>
+    </div>
+
+    <div class="right-panel">
+      <h2>Violation Snapshot</h2>
+      <div class="image-wrapper">
+        <img id="violationImage" src="" alt="Violation will appear here">
+      </div>
+
+      <div class="gallery-title">All Violations (latest first)</div>
+      <div id="violationsList"></div>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = ""; // same origin
+
+    const videoSelect = document.getElementById("videoSelect");
+    const violationsCountSpan = document.getElementById("violationsCount");
+    const lastFrameIdSpan = document.getElementById("lastFrameId");
+    const lastTimestampSpan = document.getElementById("lastTimestamp");
+    const statusText = document.getElementById("statusText");
+    const violationImage = document.getElementById("violationImage");
+    const refreshNowBtn = document.getElementById("refreshNowBtn");
+    const violationsListDiv = document.getElementById("violationsList");
+
+    let currentVideoId = null;
+    let autoRefreshInterval = null;
+    let galleryRefreshInterval = null;
+
+    function fmtTime(t) {
+      if (t === null || t === undefined) return "-";
+      return (typeof t === "number" && t.toFixed) ? t.toFixed(2) : String(t);
+    }
+
+    async function fetchVideos() {
+      try {
+        const resp = await fetch(`${API_BASE}/api/videos`);
+        if (!resp.ok) throw new Error("Failed to fetch videos");
+        const data = await resp.json();
+        const videos = data.videos || [];
+
+        videoSelect.innerHTML = "";
+
+        if (videos.length === 0) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = "No videos yet";
+          videoSelect.appendChild(opt);
+          currentVideoId = null;
+          statusText.textContent = "Status: no video stats yet (run detection first).";
+          return;
+        }
+
+        videos.forEach(v => {
+          const opt = document.createElement("option");
+          opt.value = v.video_id;
+          opt.textContent = `${v.video_id} (violations=${v.violations_count})`;
+          videoSelect.appendChild(opt);
+        });
+
+        const firstVideoId = videos[0].video_id;
+        if (!currentVideoId || !videos.some(v => v.video_id === currentVideoId)) {
+          currentVideoId = firstVideoId;
+        }
+
+        videoSelect.value = currentVideoId;
+        statusText.textContent = "Status: videos loaded.";
+      } catch (err) {
+        console.error(err);
+        statusText.textContent = "Status: error loading videos.";
+      }
+    }
+
+    function setMainImage(videoId, frameId, timestamp) {
+      if (!videoId || frameId === null || frameId === undefined) return;
+
+      lastFrameIdSpan.textContent = frameId;
+      lastTimestampSpan.textContent = fmtTime(timestamp);
+
+      // use per-frame endpoint
+      const imgUrl = `${API_BASE}/api/videos/${videoId}/violation_image/${frameId}?ts=${Date.now()}`;
+      violationImage.src = imgUrl;
+    }
+
+    async function fetchSummary() {
+      if (!currentVideoId) return;
+
+      const summaryResp = await fetch(`${API_BASE}/api/videos/${currentVideoId}/summary`);
+      if (!summaryResp.ok) throw new Error("Failed to fetch summary");
+      const summary = await summaryResp.json();
+
+      const count = summary.violations_count || 0;
+      violationsCountSpan.textContent = count;
+      violationsCountSpan.classList.toggle("red", count > 0);
+
+      statusText.textContent = `Status: updated at ${new Date().toLocaleTimeString()}`;
+
+      return summary;
+    }
+
+    async function fetchViolationsGallery() {
+      if (!currentVideoId) return;
+
+      try {
+        const resp = await fetch(`${API_BASE}/api/videos/${currentVideoId}/violations`);
+        if (!resp.ok) return;
+
+        const data = await resp.json();
+        const list = data.violations || [];
+
+        // Clear gallery
+        violationsListDiv.innerHTML = "";
+
+        if (list.length === 0) {
+          violationsListDiv.innerHTML = "<div style='color:#aaa'>No violations yet.</div>";
+          // Clear main view too
+          violationImage.src = "";
+          lastFrameIdSpan.textContent = "-";
+          lastTimestampSpan.textContent = "-";
+          return;
+        }
+
+        // show only last 30 to avoid heavy loading
+        const maxItems = Math.min(list.length, 30);
+
+        // default main image: latest (first)
+        const latest = list[0];
+        setMainImage(currentVideoId, latest.frame_id, latest.timestamp);
+
+        for (let i = 0; i < maxItems; i++) {
+          const v = list[i];
+          const frameId = v.frame_id;
+          const ts = v.timestamp;
+
+          const card = document.createElement("div");
+          card.className = "thumb" + (i === 0 ? " selected" : "");
+
+          const img = document.createElement("img");
+          img.src = `${API_BASE}/api/videos/${currentVideoId}/violation_image/${frameId}?ts=${Date.now()}`;
+
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          meta.textContent = `F:${frameId} | t:${fmtTime(ts)}s`;
+
+          card.appendChild(img);
+          card.appendChild(meta);
+
+          card.onclick = () => {
+            // update selection UI
+            Array.from(document.querySelectorAll(".thumb")).forEach(el => el.classList.remove("selected"));
+            card.classList.add("selected");
+            setMainImage(currentVideoId, frameId, ts);
+          };
+
+          violationsListDiv.appendChild(card);
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    async function refreshAll() {
+      if (!currentVideoId) return;
+      try {
+        await fetchSummary();
+        // Gallery is heavier, keep it separate (but we call it here on manual refresh / video change)
+      } catch (err) {
+        console.error(err);
+        statusText.textContent = "Status: error updating summary.";
+      }
+    }
+
+    function startAutoRefresh() {
+      if (autoRefreshInterval) clearInterval(autoRefreshInterval);
+      // summary refresh every 2s
+      autoRefreshInterval = setInterval(refreshAll, 2000);
+
+      if (galleryRefreshInterval) clearInterval(galleryRefreshInterval);
+      // gallery refresh every 6s
+      galleryRefreshInterval = setInterval(fetchViolationsGallery, 6000);
+    }
+
+    // Event handlers
+    videoSelect.addEventListener("change", async () => {
+      currentVideoId = videoSelect.value;
+      await refreshAll();
+      await fetchViolationsGallery();
+    });
+
+    refreshNowBtn.addEventListener("click", async () => {
+      await fetchVideos();           // update dropdown counts
+      await refreshAll();            // update summary
+      await fetchViolationsGallery();// refresh gallery
+    });
+
+    // Initial load
+    (async function init() {
+      await fetchVideos();
+      await refreshAll();
+      await fetchViolationsGallery();
+      startAutoRefresh();
+    })();
+  </script>
+</body>
+</html>
